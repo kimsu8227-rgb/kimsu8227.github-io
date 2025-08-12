@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>한번에 추첨하는 프로급 랜덤 추첨기</title>
+<style>
+  :root{--bg:#f6f8fb;--card:#ffffff;--accent:#4CAF50}
+  body{font-family: Inter, 'Segoe UI', Roboto, sans-serif;background:var(--bg);margin:0;padding:18px;color:#222}
+  h1{margin:0 0 8px;font-size:20px}
+  .top{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  button{background:var(--accent);color:#fff;border:0;padding:10px 14px;border-radius:8px;cursor:pointer}
+  button.ghost{background:#eee;color:#333}
+  .container{display:grid;grid-template-columns:1fr 360px;gap:16px;margin-top:14px}
+  .panel{background:var(--card);padding:12px;border-radius:10px;box-shadow:0 6px 18px rgba(25,25,25,0.06)}
+  .categories{display:flex;flex-direction:column;gap:10px}
+  .cat{border:1px dashed #e3e7ee;padding:10px;border-radius:8px}
+  label{display:block;font-size:13px;margin-bottom:6px;color:#555}
+  input[type=text], input[type=number], textarea{width:100%;box-sizing:border-box;padding:8px;border-radius:6px;border:1px solid #ddd;font-size:14px}
+  textarea{min-height:80px;resize:vertical}
+  .cat-head{display:flex;gap:8px;align-items:center;justify-content:space-between}
+  .cat-actions{display:flex;gap:6px}
+  .result-box{min-height:80px}
+  .highlight{color:var(--accent);font-weight:700}
+  pre{white-space:pre-wrap;word-break:break-word;margin:0}
+  .history{max-height:420px;overflow:auto}
+  .small{font-size:13px;color:#666}
+  .footer{margin-top:10px;font-size:13px;color:#666}
+</style>
+</head>
+<body>
+  <h1>🎯 한번에 추첨 — 프로급 랜덤 추첨기</h1>
+  <div class="top">
+    <button id="drawBtn">한번에 추첨하기</button>
+    <button id="resetBtn" class="ghost">리셋</button>
+    <button id="addCatBtn" class="ghost">카테고리 추가</button>
+    <div class="small">추첨 애니메이션 포함 · 중복 당첨 방지 (글로벌 기준)</div>
+  </div>
+
+  <div class="container">
+    <div>
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <strong>카테고리 설정</strong>
+          <div class="small">각 카테고리별로 참가자(줄바꿈)과 뽑을 수량을 입력하세요.</div>
+        </div>
+
+        <div class="categories" id="categories"></div>
+
+        <div style="margin-top:10px;display:flex;gap:8px;align-items:center">
+          <button id="fillSample" class="ghost">샘플 채우기</button>
+          <button id="importBtn" class="ghost">CSV로 참가자 불러오기</button>
+          <input type="file" id="csvFile" accept=".csv" style="display:none" />
+        </div>
+      </div>
+
+      <div class="panel" style="margin-top:12px">
+        <strong>결과</strong>
+        <div id="resultArea" class="result-box" style="margin-top:8px">
+          <pre id="resultText">아직 추첨하지 않았습니다.</pre>
+        </div>
+        <div class="footer">애니메이션 중에는 잠시 버튼이 비활성화됩니다.</div>
+      </div>
+    </div>
+
+    <div>
+      <div class="panel">
+        <strong>📜 당첨 기록</strong>
+        <div id="history" class="history" style="margin-top:8px;white-space:pre-wrap"></div>
+        <div style="margin-top:8px;display:flex;gap:8px"><button id="exportBtn" class="ghost">CSV로 다운로드</button><button id="clearHistory" class="ghost">기록 초기화</button></div>
+      </div>
+
+      <div class="panel" style="margin-top:12px">
+        <strong>사용 팁</strong>
+        <ul style="margin:8px 0 0 18px;padding:0;color:#555">
+          <li>참가자 목록은 줄바꿈으로 구분합니다. 같은 이름이 여러 줄 있으면 중복으로 취급됩니다.</li>
+          <li>한 사람이 여러 카테고리에 존재하면 한 번 당첨되면 다른 카테고리에서는 제외됩니다.</li>
+          <li>카테고리별로 인원 수를 초과하면 가능한만큼만 뽑습니다.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+<script>
+// --- 상태 관리 ---
+let history = []; // 기록
+
+// 카테고리 UI 생성 함수
+function createCategory(name = '1등 당첨자', participants = '', count = 1) {
+  const id = 'cat_' + Date.now() + Math.random().toString(36).slice(2,6);
+  const wrapper = document.createElement('div');
+  wrapper.className = 'cat';
+  wrapper.dataset.id = id;
+
+  wrapper.innerHTML = `
+    <div class="cat-head">
+      <div style="flex:1">
+        <label>카테고리 이름</label>
+        <input type="text" class="cat-name" value="${escapeHtml(name)}" />
+      </div>
+      <div style="width:120px">
+        <label>뽑을 인원</label>
+        <input type="number" class="cat-count" value="${count}" min="1" />
+      </div>
+      <div class="cat-actions">
+        <button class="ghost removeBtn">삭제</button>
+      </div>
+    </div>
+    <label>참가자 목록 (줄바꿈으로 구분)</label>
+    <textarea class="cat-items" placeholder="홍길동\n김철수">${escapeHtml(participants)}</textarea>
+  `;
+
+  wrapper.querySelector('.removeBtn').addEventListener('click', () => {
+    wrapper.remove();
+  });
+
+  document.getElementById('categories').appendChild(wrapper);
+}
+
+function escapeHtml(s){ return s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'); }
+
+// 초기화: 기본 3개 카테고리
+function initDefault() {
+  document.getElementById('categories').innerHTML='';
+  createCategory('🥇 1등', '홍길동\n김철수\n이영희\n박민수', 1);
+  createCategory('🥈 2등', '홍길동\n김철수\n이영희\n박민수\n정다혜', 2);
+  createCategory('🥉 3등', '홍길동\n김철수\n이영희\n박민수\n정다혜\n오수민', 3);
+}
+
+// 읽기: 현재 카테고리 설정을 JS 데이터로 변환
+function readCategories() {
+  const nodes = Array.from(document.querySelectorAll('.cat'));
+  return nodes.map(n => {
+    const name = n.querySelector('.cat-name').value.trim() || '이름 없음';
+    const count = Math.max(1, parseInt(n.querySelector('.cat-count').value) || 1);
+    const items = n.querySelector('.cat-items').value.split('\n').map(s=>s.trim()).filter(s=>s);
+    return {id: n.dataset.id, name, count, items};
+  });
+}
+
+// 랜덤 유틸
+function randInt(max){ return Math.floor(Math.random()*max); }
+
+// 한번에 추첨하기(중복 방지 – 글로벌)
+async function drawAllOnce() {
+  const cats = readCategories();
+  if (cats.length === 0) { alert('카테고리를 하나 이상 추가하세요.'); return; }
+
+  // 각 카테고리별 사용 가능한 명단을 복사
+  const catAvail = cats.map(c => ({...c, avail: c.items.slice()}));
+
+  // 애니메이션: 여러 라운드로 각 카테고리 임시 표시
+  const rounds = 18; // 애니메이션 라운드 수
+  const delay = 80; // ms
+
+  // disable buttons during animation
+  setButtonsDisabled(true);
+  document.getElementById('resultText').textContent = '추첨 중...';
+
+  for (let r=0;r<rounds;r++){
+    // 매 라운드별로 각 카테고리의 임시 후보 표시
+    const lines = catAvail.map(c => {
+      const possible = c.items.filter(x => !globalChosenSet.has(x));
+      if (possible.length === 0) return `${c.name} : —`;
+      // pick temp count names (may repeat in temp display) just for show
+      const temp = [];
+      for (let i=0;i<Math.min(c.count, possible.length); i++) temp.push(possible[randInt(possible.length)]);
+      return `${c.name} : ${temp.join(', ')}`;
+    });
+    document.getElementById('resultText').textContent = lines.join('\n');
+    await sleep(delay);
+  }
+
+  // 실제 당첨자 선정 (글로벌 중복 방지)
+  const globalChosen = [];
+  const chosenSet = new Set();
+
+  // 순서는 카운트가 큰 카테고리부터 뽑으면 유리하다(선택적)
+  const order = catAvail.slice().sort((a,b)=>b.count-a.count);
+
+  for (const c of order) {
+    const available = c.items.filter(x => !chosenSet.has(x));
+    const winners = [];
+    for (let i=0;i<Math.min(c.count, available.length); i++){
+      const idx = randInt(available.length);
+      winners.push(available.splice(idx,1)[0]);
+    }
+    // 기록 및 중복 제외
+    winners.forEach(w => chosenSet.add(w));
+    globalChosen.push({name:c.name, winners});
+  }
+
+  // 결과 텍스트 정렬: 원래 입력된 순서대로 표시
+  const catsOriginal = readCategories();
+  const finalLines = catsOriginal.map(c => {
+    const found = globalChosen.find(g => g.name === c.name);
+    const list = found && found.winners.length? found.winners.join(', ') : '—';
+    return `${c.name} (${c.count}명): ${list}`;
+  });
+
+  // 결과 표시
+  document.getElementById('resultText').textContent = finalLines.join('\n');
+
+  // 기록 저장
+  const time = (new Date()).toLocaleString();
+  const recLines = finalLines.map(l=>`${time} | ${l}`);
+  history.unshift(...recLines);
+  renderHistory();
+
+  setButtonsDisabled(false);
+}
+
+// 전역 이미 뽑힌 사람 집합 (애니메이션 때 참조) - 비워두고 사용(실제로는 애니메이션 중엔 빈 상태)
+let globalChosenSet = new Set();
+
+function setButtonsDisabled(b){
+  document.getElementById('drawBtn').disabled = b;
+  document.getElementById('resetBtn').disabled = b;
+  document.getElementById('addCatBtn').disabled = b;
+  Array.from(document.querySelectorAll('.removeBtn')).forEach(el=>el.disabled=b);
+}
+
+function sleep(ms){ return new Promise(r=>setTimeout(r,ms)); }
+
+function renderHistory(){
+  const el = document.getElementById('history');
+  el.textContent = history.length? history.join('\n') : '기록 없음';
+}
+
+function exportCSV(){
+  if (!history.length){ alert('저장된 기록이 없습니다.'); return; }
+  const csv = history.map(l=>`"${l.replaceAll('"','""')}"`).join('\n');
+  const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'draw_history.csv'; a.click(); URL.revokeObjectURL(url);
+}
+
+function resetAll(){
+  initDefault();
+  history = [];
+  renderHistory();
+  document.getElementById('resultText').textContent = '리셋되었습니다. 설정을 변경 후 추첨하세요.';
+}
+
+// CSV import 단순 구현: 파일의 각 열을 카테고리로 받지 않고, 전체 참가자 텍스트로 불러오기
+function handleCsvFile(file){
+  const reader = new FileReader();
+  reader.onload = e => {
+    const txt = e.target.result;
+    // 줄바꿈으로 분리해서 첫 카테고리 텍스트로 넣음
+    const cats = document.querySelectorAll('.cat');
+    if (cats.length === 0) { alert('먼저 카테고리를 추가하세요.'); return; }
+    cats[0].querySelector('.cat-items').value = txt.replace(/\r/g,'');
+  };
+  reader.readAsText(file, 'utf-8');
+}
+
+// 이벤트 바인딩
+document.getElementById('drawBtn').addEventListener('click', async ()=>{
+  await drawAllOnce();
+});
+
+document.getElementById('resetBtn').addEventListener('click', ()=>{ if (confirm('리셋하면 모든 설정과 기록이 초기화됩니다. 계속할까요?')) resetAll(); });
+
+document.getElementById('addCatBtn').addEventListener('click', ()=> createCategory('새 카테고리','',1));
+
+document.getElementById('fillSample').addEventListener('click', ()=>{
+  initDefault();
+});
+
+document.getElementById('exportBtn').addEventListener('click', exportCSV);
+document.getElementById('clearHistory').addEventListener('click', ()=>{ history=[]; renderHistory(); });
+
+document.getElementById('importBtn').addEventListener('click', ()=> document.getElementById('csvFile').click());
+document.getElementById('csvFile').addEventListener('change', e=>{ const f = e.target.files[0]; if(f) handleCsvFile(f); e.target.value=''; });
+
+// 초기 실행
+initDefault(); renderHistory();
+
+</script>
+</body>
+</html>
